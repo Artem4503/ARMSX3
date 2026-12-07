@@ -125,6 +125,27 @@ jobs:
           git -C $dir checkout -q FETCH_HEAD
           git -C $dir submodule update -q --init --depth 1
 
+      # One signing key for every build, so a new APK installs OVER the previous one instead of
+      # needing an uninstall. Gradle's default debug key is generated fresh on each runner, which
+      # changes the signature every run and forces a wipe of the app's private data.
+      - name: Write the release signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.CI_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CI_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "CI_KEYSTORE_B64 is missing: the APK would be signed with a throwaway key" >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/ci-release.jks"
+          keytool -list -keystore "$GITHUB_WORKSPACE/ci-release.jks" -storepass "$KEYSTORE_PASSWORD" | head -3
+          cat > android/armsx3-ui/keystore.properties <<EOF
+          storeFile=$GITHUB_WORKSPACE/ci-release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=armsx3
+          keyPassword=$KEYSTORE_PASSWORD
+          EOF
+
       - name: Configure the core
         run: |
           bash android/stamp-git-version.sh
@@ -188,7 +209,7 @@ jobs:
         env:
           CFLAGS: -w
           CXXFLAGS: -w
-        run: ./gradlew :app:assembleGithubRelease -Parmsx3.minSdk=$ANDROID_API -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --stacktrace
+        run: ./gradlew :app:assembleGithubRelease -Parmsx3.minSdk=$ANDROID_API -Parmsx3.uploadSigning -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
