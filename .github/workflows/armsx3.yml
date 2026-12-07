@@ -209,7 +209,26 @@ jobs:
         env:
           CFLAGS: -w
           CXXFLAGS: -w
-        run: ./gradlew :app:assembleGithubRelease -Parmsx3.minSdk=$ANDROID_API -Parmsx3.uploadSigning -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --stacktrace
+        run: |
+          # The plugin portal and Maven Central occasionally drop out for a single request, which
+          # fails the whole build 25 seconds in after the core has already been compiled. Retry
+          # only that class of failure, never a real compile error.
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew :app:assembleGithubRelease -Parmsx3.minSdk=$ANDROID_API -Parmsx3.uploadSigning \
+              -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --stacktrace 2>&1 | tee gradle.log
+            rc=${PIPESTATUS[0]}
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "was not found in any of the following sources|Could not resolve|Could not GET|Could not HEAD" gradle.log; then
+              echo "Dependency resolution failed (attempt $attempt), retrying in 30s" >&2
+              sleep 30
+              continue
+            fi
+            exit "$rc"
+          done
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
