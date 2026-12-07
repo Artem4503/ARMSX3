@@ -1,5 +1,8 @@
 # Builds what ARMSX3 ships: the Android APK and the iOS IPA.
 # The inherited RPCS3 workflow (rpcs3.yml) is left alone so upstream syncs stay clean.
+#
+# Fork addition: workflow_dispatch inputs for PGO / ThinLTO so the same job can
+# build an instrumented recording APK, then an optimised one against the profile.
 name: ARMSX3
 
 on:
@@ -10,12 +13,28 @@ on:
       - '**/*.md'
       - 'LICENSE*'
       - '.gitignore'
+      # Workflow-only and profile-only pushes must not spend an hour rebuilding.
+      - '.github/workflows/**'
+      - 'pgo/**'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'LICENSE*'
       - '.gitignore'
   workflow_dispatch:
+    inputs:
+      pgo:
+        description: 'PGO mode (off, generate, use)'
+        type: choice
+        options:
+          - off
+          - generate
+          - use
+        default: off
+      lto:
+        description: 'Enable ThinLTO'
+        type: boolean
+        default: false
 
 concurrency:
   group: armsx3-${{ github.ref }}
@@ -42,6 +61,8 @@ jobs:
       CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      PGO_MODE: ${{ github.event.inputs.pgo || 'off' }}
+      LTO_MODE: ${{ github.event.inputs.lto || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +126,34 @@ jobs:
           git -C $dir submodule update -q --init --depth 1
 
       - name: Configure the core
-        run: bash android/stamp-git-version.sh && bash android/configure.sh -DARMSX3_ARM_MARCH=$ARM_MARCH
+        run: |
+          bash android/stamp-git-version.sh
+          args=(-DARMSX3_ARM_MARCH="$ARM_MARCH")
+          case "$PGO_MODE" in
+            generate)
+              args+=(-DARMSX3_PGO=generate)
+              ;;
+            use)
+              args+=(-DARMSX3_PGO=use -DARMSX3_PGO_PROFILE="$GITHUB_WORKSPACE/pgo/armsx3.profdata")
+              ;;
+            off)
+              ;;
+            *)
+              echo "Unknown PGO mode: $PGO_MODE" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$LTO_MODE" = "true" ]; then
+            args+=(-DUSE_LTO=ON)
+          else
+            args+=(-DUSE_LTO=OFF)
+          fi
+          echo "Configure: PGO=$PGO_MODE LTO=$LTO_MODE"
+          bash android/configure.sh "${args[@]}"
+
+      - name: Show the PGO settings that were configured
+        run: |
+          grep -E '^(ARMSX3_PGO|ARMSX3_PGO_PROFILE|USE_LTO):' build-android/CMakeCache.txt || true
 
       # A cold build can outlast the job. Stopping the compile early still saves the compile cache,
       # so the next run carries on from there.
@@ -145,6 +193,6 @@ jobs:
       - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
-          name: armsx3-android-arm64
+          name: armsx3-android-arm64-pgo-${{ env.PGO_MODE }}-lto-${{ env.LTO_MODE }}
           path: android/armsx3-ui/app/build/outputs/apk/github/release/*.apk
           if-no-files-found: error
