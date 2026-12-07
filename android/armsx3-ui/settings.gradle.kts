@@ -11,9 +11,14 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-}
+// The foojay toolchain resolver is not used by this build: the JDK comes from setup-java and no
+// project requests a toolchain of its own. It is also the only artifact that resolves from
+// plugins.gradle.org alone, which has been failing on the CI runners ("not found in any of the
+// following sources" for 1.0.0, three attempts in a row), so dropping it removes that dependency
+// instead of retrying it.
+// plugins {
+//     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+// }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
